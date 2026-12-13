@@ -4,6 +4,7 @@ import {
   parallelSection,
   reverseSection,
   roundCorner,
+  slopeSection,
   smoothSection,
   straightenSection,
   type FindSectionResult,
@@ -16,7 +17,7 @@ import type { ShapePreviewRenderData } from '../rendering';
 import type { ShapePickStep, ShapeToolParams } from './useShapeTool';
 
 export const isChainShapeMode = (m: ShapeMode) =>
-  m === 'smooth' || m === 'curve' || m === 'straighten' || m === 'reverse' || m === 'parallel';
+  m === 'smooth' || m === 'curve' || m === 'straighten' || m === 'reverse' || m === 'slope' || m === 'parallel';
 
 export function evaluateShapePreview({
   mode,
@@ -80,6 +81,12 @@ export function evaluateShapePreview({
   }
   if (mode === 'reverse') {
     return reverseSection(nodes, segments, sec);
+  }
+  if (mode === 'slope') {
+    return slopeSection(nodes, segments, sec, {
+      profile: params.slopeProfile,
+      anarchyEnabled,
+    });
   }
   return parallelSection(nodes, segments, sec, {
     offset: params.parallelOffset,

@@ -97,7 +97,7 @@ export function runHeadlessSim(
     squadCost += unitCost * slot.count;
 
     const lv = cfg.levels[slot.level] ?? cfg.levels[0];
-    const unitDps = lv.damage * lv.fireRate;
+    const unitDps = lv.damage / Math.max(0.01, lv.fireRate);
     rawDps += unitDps * slot.count;
 
     const rangeFactor = Math.max(0.2, Math.min(1, (lv.range * 2.1) / pathLength) * losFactor);

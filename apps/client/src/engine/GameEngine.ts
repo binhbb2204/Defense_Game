@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import {
   HIGHWAY_01_MAP,
   syncGraphToLegacyWaypoints,
@@ -55,6 +56,10 @@ export class GameEngine {
   private localSkipVote = false;
   private remoteSkipVotes = 0;
   private lastAwardedWaveNumber = 0;
+
+  // Global F-Key Artillery Target Zone selection state
+  private readonly _artilleryHitPt = new THREE.Vector3();
+  private artilleryZoneDragging = false;
 
   constructor(container: HTMLElement, mapData: MapDefinition = HIGHWAY_01_MAP) {
     this.mapData = mapData;
@@ -114,6 +119,94 @@ export class GameEngine {
     );
 
     this.pushFullHudState();
+    this.attachArtilleryZoneListeners();
+  }
+
+  private attachArtilleryZoneListeners(): void {
+    const dom = this.world.renderer.domElement;
+    window.addEventListener('keydown', this.onArtilleryKeyDown);
+    dom.addEventListener('pointerdown', this.onArtilleryPointerDown);
+    window.addEventListener('pointermove', this.onArtilleryPointerMove);
+    window.addEventListener('pointerup', this.onArtilleryPointerUp);
+  }
+
+  private detachArtilleryZoneListeners(): void {
+    const dom = this.world.renderer.domElement;
+    window.removeEventListener('keydown', this.onArtilleryKeyDown);
+    dom.removeEventListener('pointerdown', this.onArtilleryPointerDown);
+    window.removeEventListener('pointermove', this.onArtilleryPointerMove);
+    window.removeEventListener('pointerup', this.onArtilleryPointerUp);
+  }
+
+  private readonly onArtilleryKeyDown = (e: KeyboardEvent): void => {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.code === 'KeyF') {
+      e.preventDefault();
+      this.toggleArtilleryTargeting();
+    } else if (e.code === 'Escape' && useGameStore.getState().artilleryTargetingMode) {
+      this.artilleryZoneDragging = false;
+      this.world.setArtilleryPreviewZone(null);
+      useGameStore.getState().setArtilleryTargetingMode(false);
+    }
+  };
+
+  private readonly onArtilleryPointerDown = (e: PointerEvent): void => {
+    const store = useGameStore.getState();
+    if (!store.artilleryTargetingMode) return;
+    if (e.button === 2) {
+      this.artilleryZoneDragging = false;
+      this.world.setArtilleryPreviewZone(null);
+      store.setArtilleryTargetingMode(false);
+      return;
+    }
+    if (e.button === 0) {
+      this.artilleryZoneDragging = true;
+      if (this.world.raycastGround(e.clientX, e.clientY, this._artilleryHitPt)) {
+        this.world.setArtilleryPreviewZone({ x: this._artilleryHitPt.x, z: this._artilleryHitPt.z });
+      }
+    }
+  };
+
+  private readonly onArtilleryPointerMove = (e: PointerEvent): void => {
+    if (!useGameStore.getState().artilleryTargetingMode) return;
+    if (this.world.raycastGround(e.clientX, e.clientY, this._artilleryHitPt)) {
+      this.world.setArtilleryPreviewZone({ x: this._artilleryHitPt.x, z: this._artilleryHitPt.z });
+    }
+  };
+
+  private readonly onArtilleryPointerUp = (e: PointerEvent): void => {
+    if (!this.artilleryZoneDragging || e.button !== 0) return;
+    this.artilleryZoneDragging = false;
+    const store = useGameStore.getState();
+    if (!store.artilleryTargetingMode) return;
+    if (this.world.raycastGround(e.clientX, e.clientY, this._artilleryHitPt)) {
+      const zone = {
+        x: Number(this._artilleryHitPt.x.toFixed(1)),
+        z: Number(this._artilleryHitPt.z.toFixed(1)),
+      };
+      this.world.setArtilleryPreviewZone(null);
+      this.world.setArtilleryCommittedZone(zone);
+      store.setArtilleryTargetZone(zone);
+      store.setArtilleryTargetingMode(false);
+    }
+  };
+
+  public toggleArtilleryTargeting(): void {
+    const store = useGameStore.getState();
+    const next = !store.artilleryTargetingMode;
+    this.artilleryZoneDragging = false;
+    if (!next) this.world.setArtilleryPreviewZone(null);
+    store.setArtilleryTargetingMode(next);
+  }
+
+  public clearArtilleryTargetZone(): void {
+    this.artilleryZoneDragging = false;
+    this.world.setArtilleryPreviewZone(null);
+    this.world.setArtilleryCommittedZone(null);
+    const store = useGameStore.getState();
+    store.setArtilleryTargetZone(null);
+    store.setArtilleryTargetingMode(false);
   }
 
   public start(): void {
@@ -381,6 +474,7 @@ export class GameEngine {
   }
 
   public dispose(): void {
+    this.detachArtilleryZoneListeners();
     this.loop.stop();
     this.zombiePool.dispose();
     this.assetLoader.dispose();

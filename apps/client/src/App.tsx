@@ -36,6 +36,8 @@ export function App() {
         onToggleDebugPath={() => engineRef.current?.toggleDebugPath()}
         onResetCamera={() => engineRef.current?.resetCamera()}
         onResetMatch={() => engineRef.current?.resetMatch()}
+        onToggleArtilleryZone={() => engineRef.current?.toggleArtilleryTargeting()}
+        onClearArtilleryZone={() => engineRef.current?.clearArtilleryTargetZone()}
       />
       <TowerBar />
       <UpgradePanel />

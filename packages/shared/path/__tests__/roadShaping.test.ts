@@ -25,6 +25,7 @@ import {
   roundCorner,
   reverseSection,
   sampleCenterline,
+  slopeSection,
   smoothSection,
   straightenSection,
 } from '../shaping';
@@ -337,5 +338,99 @@ describe('Road Shaping, Derived Curves & Single Source of Truth', () => {
     const origSnap = JSON.stringify({ nodes: lBend.nodes, segments: lBend.segments });
     assert.notEqual(JSON.stringify({ nodes: sm.nodes, segments: sm.segments }), origSnap);
     assert.equal(JSON.stringify({ nodes: lBend.nodes, segments: lBend.segments }), origSnap);
+  });
+
+  it('levels steep ramps to minimum peak grade across uneven spans, curves, and warns when span is too short', () => {
+    // 1. Uneven steep middle span (50% grade) leveled to uniform 20% grade clearing STEEP_SLOPE
+    const steep = buildChain([
+      { x: 0, y: 0, z: 0 },
+      { x: 10, y: 0.5, z: 0 },
+      { x: 20, y: 5.5, z: 0 },
+      { x: 30, y: 6, z: 0 },
+    ]);
+    assert.ok(
+      validateRoadGraph({ ...createEmptyMap(), nodes: steep.nodes, segments: steep.segments }).some(
+        (i) => i.code === 'STEEP_SLOPE',
+      ),
+    );
+    const sec1 = findSection(steep.nodes, steep.segments, 'n_0', 'n_3').section!;
+    const sloped = slopeSection(steep.nodes, steep.segments, sec1, { profile: 'linear' });
+    assert.equal(sloped.allowed, true);
+    assert.equal(sloped.beforeMaxSlopePct, 50);
+    assert.equal(sloped.maxSlopePct, 20);
+    assert.deepEqual(
+      sec1.nodeIds.map((id) => sloped.nodes.find((n) => n.id === id)!.y),
+      [0, 2, 4, 6],
+    );
+    assert.deepEqual(
+      sec1.nodeIds.map((id) => {
+        const nd = sloped.nodes.find((n) => n.id === id)!;
+        return [nd.x, nd.z];
+      }),
+      [
+        [0, 0],
+        [10, 0],
+        [20, 0],
+        [30, 0],
+      ],
+    );
+    assert.equal(
+      validateRoadGraph({ ...createEmptyMap(), nodes: sloped.nodes, segments: sloped.segments }).some(
+        (i) => i.code === 'STEEP_SLOPE',
+      ),
+      false,
+    );
+
+    // 2. Proportional to horizontal arc length on uneven spans (10m + 30m = 40m -> 15% uniform grade)
+    const uneven = buildChain([
+      { x: 0, y: 0, z: 0 },
+      { x: 10, y: 5, z: 0 },
+      { x: 40, y: 6, z: 0 },
+    ]);
+    const sec2 = findSection(uneven.nodes, uneven.segments, 'n_0', 'n_2').section!;
+    const slopedUneven = slopeSection(uneven.nodes, uneven.segments, sec2, { profile: 'linear' });
+    assert.equal(slopedUneven.allowed, true);
+    assert.equal(slopedUneven.nodes.find((n) => n.id === 'n_1')!.y, 1.5);
+    assert.equal(slopedUneven.maxSlopePct, 15);
+
+    // 3. Explicit curve control.y leveled + Smooth Ease stays monotonic
+    const curved = buildChain([
+      { x: 0, y: 0, z: 0 },
+      { x: 10, y: 0.2, z: 4 },
+      { x: 20, y: 4, z: 4 },
+    ]);
+    curved.segments[0] = {
+      ...curved.segments[0]!,
+      kind: 'curve',
+      control: { x: 5, y: 3.5, z: 4 },
+    };
+    const sec3 = findSection(curved.nodes, curved.segments, 'n_0', 'n_2').section!;
+    const slopedCurved = slopeSection(curved.nodes, curved.segments, sec3, { profile: 'linear' });
+    assert.equal(slopedCurved.allowed, true);
+    const nMid = slopedCurved.nodes.find((n) => n.id === 'n_1')!;
+    assert.equal(slopedCurved.segments[0]!.control!.y, Number((nMid.y * 0.5).toFixed(2)));
+
+    const smoothed = slopeSection(steep.nodes, steep.segments, sec1, { profile: 'smooth' });
+    assert.equal(smoothed.allowed, true);
+    assert.ok(smoothed.segments.every((s) => s.slopeMode === 'pchip_smooth'));
+    const ys = sec1.nodeIds.map((id) => smoothed.nodes.find((n) => n.id === id)!.y);
+    assert.ok(ys[0]! <= ys[1]! && ys[1]! <= ys[2]! && ys[2]! <= ys[3]!);
+
+    // 4. Too-short horizontal span warns when min grade > 22%; 2 adjacent straight nodes blocked
+    const shortSpan = buildChain([
+      { x: 0, y: 0, z: 0 },
+      { x: 5, y: 0, z: 0 },
+      { x: 10, y: 6, z: 0 },
+    ]);
+    const secShort = findSection(shortSpan.nodes, shortSpan.segments, 'n_0', 'n_2').section!;
+    const warnRes = slopeSection(shortSpan.nodes, shortSpan.segments, secShort);
+    assert.equal(warnRes.allowed, true);
+    assert.ok(warnRes.maxSlopePct! > 22);
+    assert.ok(warnRes.warnings.some((w) => w.includes('22%')));
+
+    const secAdj = findSection(steep.nodes, steep.segments, 'n_0', 'n_1').section!;
+    const blocked = slopeSection(steep.nodes, steep.segments, secAdj);
+    assert.equal(blocked.allowed, false);
+    assert.ok(blocked.blockedReason);
   });
 });

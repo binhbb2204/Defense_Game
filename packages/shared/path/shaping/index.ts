@@ -5,6 +5,8 @@ export type {
   RoadSection,
   FindSectionResult,
   ShapeMode,
+  SlopeProfileKind,
+  SlopeSectionOptions,
   CurvatureViolation,
   ShapePreviewHandle,
   ShapeOperationResult,
@@ -38,6 +40,8 @@ export {
   curveBetween,
   straightenSection,
   reverseSection,
+  slopeSection,
+  MAX_RECOMMENDED_SLOPE_PCT,
 } from './shapeCoreModes';
 export {
   roundCorner,

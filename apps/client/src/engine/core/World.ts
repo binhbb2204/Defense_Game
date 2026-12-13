@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { ElevatedZone, MapDefinition, MapObstacle } from '@tactical-td/shared';
 import type { PathSystem } from '../systems/PathSystem';
 
@@ -30,8 +31,14 @@ export class World {
   public readonly landmarksGroup = new THREE.Group();
   public readonly entitiesGroup = new THREE.Group();
   public readonly debugGroup = new THREE.Group();
+  private readonly artilleryPreviewGroup = new THREE.Group();
+  private readonly artilleryZoneGroup = new THREE.Group();
 
   private readonly resizeObserver: ResizeObserver;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private readonly _ndc = new THREE.Vector2();
 
   // Tactical Camera State
   private mapHalfWidth = 48;
@@ -108,6 +115,7 @@ export class World {
 
     // 4. Lighting
     this.setupLighting();
+    this.setupArtilleryMarkers();
 
     // 5. Initial Camera placement
     this.snapCamera();
@@ -143,6 +151,87 @@ export class World {
     const rimLight = new THREE.DirectionalLight(0x4f83b8, 0.45);
     rimLight.position.set(-40, 26, -32);
     this.scene.add(rimLight);
+
+    // Soft studio IBL so matte gunmetal & steel catch realistic broad highlights instead of dark plastic contrast
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const envScene = new RoomEnvironment();
+    const envRT = pmrem.fromScene(envScene, 0.04);
+    envScene.dispose();
+    pmrem.dispose();
+    this.envRenderTarget = envRT;
+    this.scene.environment = envRT.texture;
+    this.scene.environmentIntensity = 0.45;
+  }
+
+  private setupArtilleryMarkers(): void {
+    const outerGeo = new THREE.RingGeometry(0.86, 1.0, 48);
+    outerGeo.rotateX(-Math.PI / 2);
+    const bullseyeGeo = new THREE.RingGeometry(0.22, 0.28, 32);
+    bullseyeGeo.rotateX(-Math.PI / 2);
+    const discGeo = new THREE.CircleGeometry(1.0, 48);
+    discGeo.rotateX(-Math.PI / 2);
+    const crossHGeo = new THREE.PlaneGeometry(0.55, 0.06);
+    crossHGeo.rotateX(-Math.PI / 2);
+    const crossVGeo = new THREE.PlaneGeometry(0.06, 0.55);
+    crossVGeo.rotateX(-Math.PI / 2);
+
+    const previewRingMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.92, side: THREE.DoubleSide });
+    const previewDiscMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide });
+    this.artilleryPreviewGroup.name = 'ArtilleryPreviewZone';
+    this.artilleryPreviewGroup.position.y = 0.08;
+    this.artilleryPreviewGroup.visible = false;
+    this.artilleryPreviewGroup.add(
+      new THREE.Mesh(outerGeo, previewRingMat),
+      new THREE.Mesh(discGeo, previewDiscMat),
+      new THREE.Mesh(crossHGeo, previewRingMat),
+      new THREE.Mesh(crossVGeo, previewRingMat),
+    );
+
+    const committedRingMat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.95, side: THREE.DoubleSide });
+    const committedDiscMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide });
+    this.artilleryZoneGroup.name = 'ArtilleryCommittedZone';
+    this.artilleryZoneGroup.position.y = 0.07;
+    this.artilleryZoneGroup.visible = false;
+    this.artilleryZoneGroup.add(
+      new THREE.Mesh(outerGeo.clone(), committedRingMat),
+      new THREE.Mesh(bullseyeGeo, committedRingMat),
+      new THREE.Mesh(discGeo.clone(), committedDiscMat),
+    );
+
+    this.scene.add(this.artilleryPreviewGroup, this.artilleryZoneGroup);
+  }
+
+  public raycastGround(clientX: number, clientY: number, out: THREE.Vector3): boolean {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    this._ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this._ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this._ndc, this.camera);
+    if (!this.raycaster.ray.intersectPlane(this.groundPlane, out)) return false;
+    out.y = 0;
+    out.x = THREE.MathUtils.clamp(out.x, -this.mapHalfWidth, this.mapHalfWidth);
+    out.z = THREE.MathUtils.clamp(out.z, -this.mapHalfDepth, this.mapHalfDepth);
+    return true;
+  }
+
+  public setArtilleryPreviewZone(pos: { x: number; z: number } | null, radius = 3.2): void {
+    if (!pos) {
+      this.artilleryPreviewGroup.visible = false;
+      return;
+    }
+    this.artilleryPreviewGroup.visible = true;
+    this.artilleryPreviewGroup.position.set(pos.x, 0.08, pos.z);
+    this.artilleryPreviewGroup.scale.setScalar(radius);
+  }
+
+  public setArtilleryCommittedZone(pos: { x: number; z: number } | null, radius = 3.2): void {
+    if (!pos) {
+      this.artilleryZoneGroup.visible = false;
+      return;
+    }
+    this.artilleryZoneGroup.visible = true;
+    this.artilleryZoneGroup.position.set(pos.x, 0.07, pos.z);
+    this.artilleryZoneGroup.scale.setScalar(radius);
   }
 
   /**
@@ -740,6 +829,9 @@ export class World {
     this.detachInputListeners();
     this.resizeObserver.disconnect();
     this.disposeObject3D(this.scene);
+    this.scene.environment = null;
+    this.envRenderTarget?.dispose();
+    this.envRenderTarget = null;
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {
       this.container.removeChild(this.renderer.domElement);

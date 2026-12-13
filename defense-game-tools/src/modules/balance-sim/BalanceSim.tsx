@@ -21,7 +21,7 @@ export function BalanceSim({ map, waves, towers }: BalanceSimProps) {
   const [squad, setSquad] = useState<SquadSlot[]>([
     { towerId: 'turret', count: 3, level: 2 },
     { towerId: 'sniper', count: 2, level: 2 },
-    { towerId: 'mortar', count: 1, level: 1 },
+    { towerId: 'artillery', count: 1, level: 1 },
   ]);
   const [losUptimePct, setLosUptimePct] = useState(78);
   const [stunPenaltyPct, setStunPenaltyPct] = useState(10);

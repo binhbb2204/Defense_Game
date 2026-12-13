@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
+import { clone as cloneSkinnedObject } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { CustomModelFormat } from '@tactical-td/shared';
 
 export { exportCompositeSceneGlb } from './glbExporter';
@@ -141,12 +142,15 @@ export async function parseImportedModelBuffer(
 
 /** Clones an imported template cleanly with independent materials so instance tinting works. */
 export function instantiateImportedTemplate(template: THREE.Group, tintColor?: string): THREE.Group {
-  const clone = template.clone(true);
+  const clone = cloneSkinnedObject(template) as THREE.Group;
   clone.traverse((child) => {
     const mesh = child as THREE.Mesh;
     if (mesh.isMesh) {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+      if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+        mesh.frustumCulled = false;
+      }
       if (Array.isArray(mesh.material)) {
         mesh.material = mesh.material.map((m) => {
           const clonedMat = m.clone();

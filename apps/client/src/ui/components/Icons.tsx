@@ -192,7 +192,7 @@ export function Icon({ name, className = 'h-5 w-5' }: IconProps) {
 /** Picks a tower icon from its id / category. */
 export function towerIconName(id: string, category: string): IconName {
   if (id === 'sniper') return 'crosshair';
-  if (id === 'mortar') return 'bomb';
+  if (id === 'mortar' || id === 'artillery') return 'bomb';
   if (id === 'turret' || id === 'rifleman') return 'rifle';
   if (category === 'sniper') return 'crosshair';
   if (category === 'explosive') return 'bomb';

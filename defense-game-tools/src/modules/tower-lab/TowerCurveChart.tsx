@@ -27,7 +27,7 @@ export function TowerCurveChart({
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   if (levels.length === 0) return null;
 
-  const dpsList = levels.map((lv) => lv.damage * lv.fireRate);
+  const dpsList = levels.map((lv) => lv.damage / Math.max(0.01, lv.fireRate));
   const maxDps = Math.max(1, ...dpsList);
   const costs: number[] = [];
   let runningCost = baseCost;
@@ -37,9 +37,10 @@ export function TowerCurveChart({
   }
 
   const pts = levels.map((lv, i) => {
+    const lvDps = lv.damage / Math.max(0.01, lv.fireRate);
     const x = levels.length > 1 ? PAD_X + (i / (levels.length - 1)) * (W - PAD_X * 2) : W * 0.5;
-    const y = PAD_TOP + (1 - (lv.damage * lv.fireRate) / maxDps) * (H - PAD_TOP - PAD_BOTTOM);
-    return { x, y, lv, dps: lv.damage * lv.fireRate, cost: costs[i]! };
+    const y = PAD_TOP + (1 - lvDps / maxDps) * (H - PAD_TOP - PAD_BOTTOM);
+    return { x, y, lv, dps: lvDps, cost: costs[i]! };
   });
 
   const polyline = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');

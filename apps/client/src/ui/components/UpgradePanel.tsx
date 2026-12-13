@@ -16,7 +16,7 @@ export function UpgradePanel() {
 
   const lv = tower.levels[0];
   const next = tower.levels[1];
-  const dps = (lv.damage * lv.fireRate).toFixed(1);
+  const dps = (lv.damage / Math.max(0.01, lv.fireRate)).toFixed(1);
   const canUpgrade = next ? cash >= next.upgradeCost : false;
   const icon = towerIconName(tower.id, tower.category);
 
@@ -27,7 +27,7 @@ export function UpgradePanel() {
         <div className="panel w-24 p-1.5 text-xs">
           <div className="txt-outline mb-1 text-center text-[11px] opacity-80">STATS</div>
           <div className="txt-outline flex items-center justify-between"><Icon name="bolt" className="h-3.5 w-3.5 text-[#ffd23f]" /><span>{lv.damage}</span></div>
-          <div className="txt-outline flex items-center justify-between"><Icon name="clock" className="h-3.5 w-3.5 text-[#7fc8ff]" /><span>{(1 / lv.fireRate).toFixed(2)}</span></div>
+          <div className="txt-outline flex items-center justify-between"><Icon name="clock" className="h-3.5 w-3.5 text-[#7fc8ff]" /><span>{lv.fireRate.toFixed(2)}s</span></div>
           <div className="txt-outline flex items-center justify-between"><Icon name="crosshair" className="h-3.5 w-3.5 text-[#ff8a8a]" /><span>{lv.range}</span></div>
         </div>
         <div className="panel w-24 p-1.5 text-center">
@@ -81,7 +81,7 @@ export function UpgradePanel() {
               </button>
               <div className="panel-inner flex-1 p-2 text-xs">
                 <div className="flex justify-between"><span>Damage</span><span>{lv.damage} → {next.damage}</span></div>
-                <div className="flex justify-between"><span>Fire rate</span><span>{lv.fireRate} → {next.fireRate}</span></div>
+                <div className="flex justify-between"><span>Fire rate</span><span>{lv.fireRate.toFixed(2)}s → {next.fireRate.toFixed(2)}s</span></div>
                 <div className="flex justify-between"><span>Range</span><span>{lv.range} → {next.range}</span></div>
               </div>
             </>

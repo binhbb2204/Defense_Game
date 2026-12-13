@@ -35,7 +35,11 @@ interface GameStoreState extends GameHudSnapshot {
   frameTimeMs: number;
   selectedTowerId: string | null;
   selectedTowerType: string | null;
+  artilleryTargetingMode: boolean;
+  artilleryTargetZone: { x: number; z: number } | null;
   setSelectedTowerType: (id: string | null) => void;
+  setArtilleryTargetingMode: (active: boolean) => void;
+  setArtilleryTargetZone: (zone: { x: number; z: number } | null) => void;
 
   syncSnapshot: (snapshot: GameHudSnapshot) => void;
   setWaveStatus: (payload: {
@@ -93,7 +97,11 @@ export const useGameStore = create<GameStoreState>((set) => ({
   frameTimeMs: 0,
   selectedTowerId: null,
   selectedTowerType: null,
+  artilleryTargetingMode: false,
+  artilleryTargetZone: null,
   setSelectedTowerType: (selectedTowerType) => set({ selectedTowerType }),
+  setArtilleryTargetingMode: (artilleryTargetingMode) => set({ artilleryTargetingMode }),
+  setArtilleryTargetZone: (artilleryTargetZone) => set({ artilleryTargetZone }),
 
   syncSnapshot: (snapshot) => set(snapshot),
   setWaveStatus: (payload) => set(payload),

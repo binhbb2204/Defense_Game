@@ -65,6 +65,7 @@ export type ShapeMode =
   | 'curve'
   | 'straighten'
   | 'reverse'
+  | 'slope'
   | 'round_corner'
   | 'connect'
   | 'parallel';
@@ -90,9 +91,18 @@ export interface ShapeOperationResult {
   affectedNodeIds: string[];
   affectedSegmentIds: string[];
   minRadius: number;
+  maxSlopePct?: number;
+  beforeMaxSlopePct?: number;
   length: number;
   violations: CurvatureViolation[];
   handles: ShapePreviewHandle[];
+}
+
+export type SlopeProfileKind = 'linear' | 'smooth';
+
+export interface SlopeSectionOptions {
+  profile?: SlopeProfileKind;
+  anarchyEnabled?: boolean;
 }
 
 export interface SmoothSectionOptions {

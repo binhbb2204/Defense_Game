@@ -10,6 +10,8 @@ export interface WaveHUDProps {
   onToggleDebugPath: () => void;
   onResetCamera: () => void;
   onResetMatch: () => void;
+  onToggleArtilleryZone: () => void;
+  onClearArtilleryZone: () => void;
 }
 
 function formatTime(sec: number): string {
@@ -40,6 +42,8 @@ export function WaveHUD({
   onToggleDebugPath,
   onResetCamera,
   onResetMatch,
+  onToggleArtilleryZone,
+  onClearArtilleryZone,
 }: WaveHUDProps) {
   const matchStarted = useGameStore((s) => s.matchStarted);
   const readyCount = useGameStore((s) => s.readyCount);
@@ -63,6 +67,8 @@ export function WaveHUD({
   const fps = useGameStore((s) => s.fps);
   const gameOver = useGameStore((s) => s.gameOver);
   const victory = useGameStore((s) => s.victory);
+  const artilleryTargetingMode = useGameStore((s) => s.artilleryTargetingMode);
+  const artilleryTargetZone = useGameStore((s) => s.artilleryTargetZone);
 
   const hpRatio = maxBaseHp > 0 ? Math.max(0, Math.min(1, baseHp / maxBaseHp)) : 0;
   const hpClass = hpRatio > 0.5 ? 'bar-green' : hpRatio > 0.25 ? 'bar-yellow' : 'bar-red';
@@ -253,7 +259,38 @@ export function WaveHUD({
           <button type="button" onClick={onResetCamera} title="Reset camera (R)" className="slot pointer-events-auto flex h-9 w-9 items-center justify-center">
             <Icon name="camera" className="h-4 w-4" />
           </button>
+          <button
+            type="button"
+            onClick={onToggleArtilleryZone}
+            title="Press F to drag & click Artillery Target Zone"
+            className={`slot txt-outline pointer-events-auto flex h-9 min-w-9 items-center justify-center px-2 text-xs ${
+              artilleryTargetingMode || artilleryTargetZone ? 'slot-active text-[#fde68a]' : ''
+            }`}
+          >
+            [F]
+          </button>
         </div>
+
+        {artilleryTargetingMode && (
+          <div className="pointer-events-none fixed top-16 left-1/2 z-20 -translate-x-1/2 rounded-xl border-2 border-[#f59e0b]/80 bg-[#1c1509]/92 px-4 py-1.5 text-center text-xs font-semibold text-[#fde68a] shadow-lg backdrop-blur-md">
+            ARTILLERY ZONE MODE: Drag mouse over terrain &amp; click to set Target Zone · Right-click or Esc to cancel
+          </div>
+        )}
+
+        {artilleryTargetZone && (
+          <div className="pointer-events-auto flex items-center justify-between gap-2 rounded-lg border border-[#f97316]/60 bg-[#2b170b]/90 px-2.5 py-1 text-[11px] text-[#fdba74]">
+            <span className="truncate">
+              Artillery Zone ({artilleryTargetZone.x}, {artilleryTargetZone.z})
+            </span>
+            <button
+              type="button"
+              onClick={onClearArtilleryZone}
+              className="cursor-pointer rounded bg-black/40 px-1.5 py-0.5 text-[10px] text-[#fca5a5] hover:bg-black/60"
+            >
+              Clear
+            </button>
+          </div>
+        )}
 
         {/* Leaderboard card */}
         <div className="pointer-events-none overflow-hidden rounded-xl border-2 border-black bg-[#1d2227]/90 shadow-lg">
@@ -282,7 +319,7 @@ export function WaveHUD({
       </div>
 
       <div className="txt-outline pointer-events-none fixed bottom-2 left-2 z-10 text-[11px] opacity-75">
-        WASD move · Right-drag / Q E rotate · Scroll zoom
+        WASD move · Right-drag / Q E rotate · Scroll zoom · F artillery target zone
       </div>
 
       {(gameOver || victory) && (

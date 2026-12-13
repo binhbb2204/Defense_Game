@@ -34,6 +34,7 @@ const SHAPE_LABELS: Record<ShapeMode, string> = {
   curve: 'Curve',
   straighten: 'Straighten',
   reverse: 'Reverse',
+  slope: 'Slope',
   round_corner: 'Round',
   connect: 'Connect',
   parallel: 'Parallel',

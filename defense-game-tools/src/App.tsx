@@ -9,12 +9,25 @@ import {
 } from '@tactical-td/shared';
 import { BalanceSim } from './modules/balance-sim/BalanceSim';
 import { MapEditor } from './modules/map-editor/MapEditor';
+import { RigStudio } from './modules/rig-studio/RigStudio';
+import type { StudioTimelineTab } from './modules/rig-studio/StudioTypes';
 import { TowerLab } from './modules/tower-lab/TowerLab';
 import { WaveDesigner } from './modules/wave-designer/WaveDesigner';
 import { ToolShell, type ToolTabId } from './ui/ToolShell';
 
+const VALID_TABS: ToolTabId[] = ['map-editor', 'wave-designer', 'tower-lab', 'balance-sim', 'rig-studio'];
+
+function readInitialToolParams(): { initialTab: ToolTabId; initialTimelineTab: StudioTimelineTab } {
+  const params = new URLSearchParams(window.location.search);
+  const rawTool = params.get('tool') as ToolTabId | null;
+  const initialTab = rawTool && VALID_TABS.includes(rawTool) ? rawTool : 'map-editor';
+  const initialTimelineTab: StudioTimelineTab = params.get('tab') === 'graph' ? 'graph' : 'dopesheet';
+  return { initialTab, initialTimelineTab };
+}
+
 export function App() {
-  const [activeTab, setActiveTab] = useState<ToolTabId>('map-editor');
+  const [{ initialTab, initialTimelineTab }] = useState(readInitialToolParams);
+  const [activeTab, setActiveTab] = useState<ToolTabId>(initialTab);
   const [map, setMap] = useState<MapDefinition>(() => createEmptyMap());
   const [waves, setWaves] = useState<WaveDefinition[]>(() => structuredClone(WAVE_DEFINITIONS));
   const [towers, setTowers] = useState<Record<string, TowerArchetypeConfig>>(() =>
@@ -57,6 +70,9 @@ export function App() {
       )}
       {activeTab === 'balance-sim' && (
         <BalanceSim map={map} waves={waves} towers={towers} />
+      )}
+      {activeTab === 'rig-studio' && (
+        <RigStudio onNotify={notify} initialTab={initialTimelineTab} />
       )}
     </ToolShell>
   );

@@ -237,6 +237,7 @@ export interface TowerLevelConfig {
   vfxPreset?: string;
   upgradeCost: number;
   damage: number;
+  /** Seconds between shots (`s`, lower fires faster). */
   fireRate: number;
   range: number;
   turnSpeedRad: number;
@@ -247,6 +248,8 @@ export interface TowerLevelConfig {
   pierceLead?: boolean;
   hitFlying?: boolean;
   armorPen?: number;
+  /** Number of enemies a single kinetic projectile can pierce in a straight line (e.g. APFSDS railgun). */
+  pierceCount?: number;
   branches?: Partial<Record<TowerUpgradePathId, TowerLevelConfig>>;
 }
 

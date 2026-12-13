@@ -1,4 +1,4 @@
-export { GunshotVfxSystem, type GunShotParams } from './GunshotVfxSystem';
+export { GunshotVfxSystem, type EjectCasingParams, type GunShotParams } from './GunshotVfxSystem';
 export {
   createGunsmokeBurstAtlasPixels,
   GUNSMOKE_BURST_FRAG,

@@ -28,13 +28,13 @@ function buildPreset(
     return [
       { towerId: pick('turret', 0), count: 3, level: 2 },
       { towerId: pick('sniper', 1), count: 2, level: 2 },
-      { towerId: pick('mortar', 2), count: 1, level: 1 },
+      { towerId: pick('artillery', 2), count: 1, level: 1 },
     ];
   }
   return [
     { towerId: pick('turret', 0), count: 4, level: 4 },
     { towerId: pick('sniper', 1), count: 3, level: 5 },
-    { towerId: pick('mortar', 2), count: 2, level: 4 },
+    { towerId: pick('artillery', 2), count: 2, level: 4 },
   ];
 }
 
@@ -109,7 +109,7 @@ export function SquadBuilderSidebar({
             let unitCost = cfg?.baseCost ?? 0;
             for (let l = 1; l <= slot.level; l++) unitCost += cfg?.levels[l]?.upgradeCost ?? 0;
             const slotCost = unitCost * slot.count;
-            const slotDps = lv ? Math.round(lv.damage * lv.fireRate * slot.count) : 0;
+            const slotDps = lv ? Math.round((lv.damage / Math.max(0.01, lv.fireRate)) * slot.count) : 0;
 
             return (
               <div key={idx} className="rounded-xl border border-white/[0.08] bg-[#161a23] p-3">

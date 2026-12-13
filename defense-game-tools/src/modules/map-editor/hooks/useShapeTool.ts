@@ -6,6 +6,7 @@ import {
   syncGraphToLegacyWaypoints,
   type MapDefinition,
   type ShapeMode,
+  type SlopeProfileKind,
 } from '@tactical-td/shared';
 import type { ShapePreviewRenderData } from '../rendering';
 import type { ConsoleLogEntry, EditorTool, SelectionItem } from '../types';
@@ -28,6 +29,7 @@ export interface ShapeToolParams {
   connectRadius: number;
   parallelOffset: number;
   parallelSide: 'left' | 'right';
+  slopeProfile: SlopeProfileKind;
 }
 
 const DEFAULT_PARAMS: ShapeToolParams = {
@@ -41,6 +43,7 @@ const DEFAULT_PARAMS: ShapeToolParams = {
   connectRadius: 12,
   parallelOffset: 9,
   parallelSide: 'right',
+  slopeProfile: 'linear',
 };
 
 /** Manages Shape tool state, section discovery, live pure preview evaluation, safety limiters, and 1-step Undo commit. */

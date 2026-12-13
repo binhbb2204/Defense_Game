@@ -23,15 +23,16 @@ export function TowerLab({ towers, onChangeTower, onNotify }: TowerLabProps) {
   const [selectedLevel, setSelectedLevel] = useState(0);
   const [selectedBranch, setSelectedBranch] = useState<TowerUpgradePathId>('top');
   const [targetOrbitSpeed, setTargetOrbitSpeed] = useState(4.2);
-  const [muzzleOffset, setMuzzleOffset] = useState(() =>
-    (towerIds[0] ?? 'turret') === 'turret' ? { x: 0, y: 0, z: 0 } : { x: 0, y: 0.05, z: 1.55 },
-  );
+  const [muzzleOffset, setMuzzleOffset] = useState(() => {
+    const id = towerIds[0] ?? 'turret';
+    return id === 'turret' || id === 'mortar' || id === 'artillery' ? { x: 0, y: 0, z: 0 } : { x: 0, y: 0.05, z: 1.55 };
+  });
   const [saving, setSaving] = useState(false);
 
   const handleSelectArchetype = (id: string) => {
     setSelectedId(id);
     setSelectedLevel(0);
-    setMuzzleOffset(id === 'turret' ? { x: 0, y: 0, z: 0 } : { x: 0, y: 0.05, z: 1.55 });
+    setMuzzleOffset(id === 'turret' || id === 'mortar' || id === 'artillery' ? { x: 0, y: 0, z: 0 } : { x: 0, y: 0.05, z: 1.55 });
   };
 
   const tower = towers[selectedId];
@@ -41,11 +42,9 @@ export function TowerLab({ towers, onChangeTower, onNotify }: TowerLabProps) {
 
   let totalInvestedCost = tower.baseCost;
   for (let i = 1; i <= selectedLevel; i++) {
-    if (i === selectedLevel && hasBranches) {
-      totalInvestedCost += levelCfg.upgradeCost ?? 0;
-    } else {
-      totalInvestedCost += tower.levels[i]?.upgradeCost ?? 0;
-    }
+    const lvEntry = tower.levels[i];
+    const branchEntry = lvEntry?.branches?.[selectedBranch];
+    totalInvestedCost += branchEntry?.upgradeCost ?? lvEntry?.upgradeCost ?? 0;
   }
 
   const updateLevelField = <K extends keyof TowerLevelConfig>(key: K, val: TowerLevelConfig[K]) => {
@@ -112,7 +111,7 @@ export function TowerLab({ towers, onChangeTower, onNotify }: TowerLabProps) {
               const t = towers[id];
               const active = id === selectedId;
               const maxLv = t.levels[t.levels.length - 1];
-              const maxDps = maxLv ? Math.round(maxLv.damage * maxLv.fireRate) : 0;
+              const maxDps = maxLv ? Math.round(maxLv.damage / Math.max(0.01, maxLv.fireRate)) : 0;
               return (
                 <button
                   key={id}
@@ -241,17 +240,17 @@ export function TowerLab({ towers, onChangeTower, onNotify }: TowerLabProps) {
             label="Damage / Shot"
             value={levelCfg.damage}
             min={1}
-            max={400}
+            max={2000}
             step={1}
             onChange={(v) => updateLevelField('damage', v)}
           />
           <StatSliderRow
-            label="Fire Rate (shots/s)"
+            label="Fire Rate (s)"
             value={levelCfg.fireRate}
-            min={0.1}
-            max={14}
-            step={0.05}
-            onChange={(v) => updateLevelField('fireRate', v)}
+            min={0.05}
+            max={5}
+            step={0.01}
+            onChange={(v) => updateLevelField('fireRate', Math.max(0.01, v))}
           />
           <StatSliderRow
             label="Range (m)"
@@ -316,6 +315,14 @@ export function TowerLab({ towers, onChangeTower, onNotify }: TowerLabProps) {
             step={0.05}
             onChange={(v) => updateLevelField('armorPen', v)}
           />
+          <StatSliderRow
+            label="Pierce Count"
+            value={levelCfg.pierceCount ?? 1}
+            min={1}
+            max={15}
+            step={1}
+            onChange={(v) => updateLevelField('pierceCount', v <= 1 ? undefined : Math.round(v))}
+          />
           <div>
             <div className="mb-1 text-[11.5px] text-[#a1a8b5]">Model (.glb)</div>
             <input
@@ -338,8 +345,8 @@ export function TowerLab({ towers, onChangeTower, onNotify }: TowerLabProps) {
           />
         </InspectorSection>
 
-        {tower.category === 'explosive' && (
-          <InspectorSection title="Explosive">
+        {(tower.category === 'explosive' || levelCfg.splashRadius !== undefined) && (
+          <InspectorSection title={tower.category === 'explosive' ? 'Explosive' : 'Impact Blast'}>
             <StatSliderRow
               label="Shockwave Radius (m)"
               value={levelCfg.splashRadius ?? 4}
@@ -348,14 +355,16 @@ export function TowerLab({ towers, onChangeTower, onNotify }: TowerLabProps) {
               step={0.2}
               onChange={(v) => updateLevelField('splashRadius', v)}
             />
-            <StatSliderRow
-              label="Friendly Stun (s)"
-              value={levelCfg.friendlyStunDuration ?? 1.2}
-              min={0}
-              max={4}
-              step={0.1}
-              onChange={(v) => updateLevelField('friendlyStunDuration', v)}
-            />
+            {tower.category === 'explosive' && (
+              <StatSliderRow
+                label="Friendly Stun (s)"
+                value={levelCfg.friendlyStunDuration ?? 1.2}
+                min={0}
+                max={4}
+                step={0.1}
+                onChange={(v) => updateLevelField('friendlyStunDuration', v)}
+              />
+            )}
           </InspectorSection>
         )}
       </aside>

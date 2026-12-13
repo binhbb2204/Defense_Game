@@ -60,10 +60,22 @@ export interface GunShotParams {
   muzzleDir: THREE.Vector3;
   targetPos: THREE.Vector3 | null;
   projectileSpeed: number;
+  pierceCount?: number;
   ejectPos?: THREE.Vector3;
   ejectRight?: THREE.Vector3;
   ejectUp?: THREE.Vector3;
   ejectBack?: THREE.Vector3;
+  deferCasingEject?: boolean;
+  scaleMul?: number;
+}
+
+export interface EjectCasingParams {
+  ejectPos: THREE.Vector3;
+  ejectRight: THREE.Vector3;
+  ejectUp: THREE.Vector3;
+  ejectBack: THREE.Vector3;
+  casingStyle?: 'bullet' | 'mortar_stub' | 'breech_vent';
+  casingRadius?: number;
   scaleMul?: number;
 }
 
@@ -104,7 +116,14 @@ interface ActiveSpark {
 interface ActiveTracer {
   mesh: THREE.Mesh;
   vel: THREE.Vector3;
+  dir: THREE.Vector3;
   life: number;
+  targetDist: number;
+  traveled: number;
+  impactPos: THREE.Vector3 | null;
+  piercing: boolean;
+  piercedTarget: boolean;
+  gravity?: number;
 }
 
 interface ActiveCasing {
@@ -112,28 +131,8 @@ interface ActiveCasing {
   vel: THREE.Vector3;
   angVel: THREE.Vector3;
   life: number;
+  bounceY: number;
   mat: THREE.MeshStandardMaterial;
-}
-
-interface ActiveRailBeam {
-  mesh: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
-  baseRadius: number;
-  length: number;
-  expandFactor: number;
-  age: number;
-  maxLife: number;
-  baseOpacity: number;
-}
-
-interface ActiveRailRing {
-  mesh: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
-  startScale: number;
-  endScale: number;
-  age: number;
-  maxLife: number;
-  baseOpacity: number;
 }
 
 /**
@@ -151,13 +150,14 @@ export class GunshotVfxSystem {
   private readonly jetPlaneGeo: THREE.PlaneGeometry;
   private readonly tracerGeo: THREE.CylinderGeometry;
   private readonly casingGeo: THREE.CylinderGeometry;
-  private readonly railBeamGeo: THREE.CylinderGeometry;
-  private readonly railRingGeo: THREE.TorusGeometry;
+  private readonly mortarShellGeo: THREE.BufferGeometry;
+  private readonly artilleryShellGeo: THREE.BufferGeometry;
 
   private readonly haloMesh: THREE.Mesh;
   private readonly haloMat: THREE.MeshBasicMaterial;
   private readonly flashLight: THREE.PointLight;
   private readonly tracerMat: THREE.MeshBasicMaterial;
+  private readonly mortarShellMat: THREE.MeshStandardMaterial;
 
   private readonly gunsmoke: GunsmokeBurstSystem;
 
@@ -166,8 +166,6 @@ export class GunshotVfxSystem {
   private readonly sparks: ActiveSpark[] = [];
   private readonly tracers: ActiveTracer[] = [];
   private readonly casings: ActiveCasing[] = [];
-  private readonly railBeams: ActiveRailBeam[] = [];
-  private readonly railRings: ActiveRailRing[] = [];
 
   private elapsedTime = 0;
   private haloAge = 1;
@@ -207,11 +205,13 @@ export class GunshotVfxSystem {
     this.casingGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.095, 8);
     this.casingGeo.rotateZ(Math.PI / 2);
 
-    this.railBeamGeo = new THREE.CylinderGeometry(1, 1, 1, 12, 1, true);
-    this.railBeamGeo.rotateX(Math.PI / 2);
-    this.railBeamGeo.translate(0, 0, 0.5);
-
-    this.railRingGeo = new THREE.TorusGeometry(1, 0.055, 8, 28);
+    this.mortarShellGeo = buildMortarShellProjectileGeo();
+    this.artilleryShellGeo = buildArtilleryShellProjectileGeo();
+    this.mortarShellMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.48,
+      metalness: 0.35,
+    });
 
     this.haloMat = new THREE.MeshBasicMaterial({
       map: this.textures.opticalHalo,
@@ -246,15 +246,21 @@ export class GunshotVfxSystem {
       0xedf1f6,
       0x5c6674,
     );
+    this.gunsmoke.setFlashColor(this.preset.flashTint ?? 0xff8426);
   }
 
   public setPreset(presetId: GunVfxPresetId): void {
     this.preset = GUN_VFX_PRESETS[presetId];
-    const tint = this.preset.flashTint ?? 0xffa43c;
+    const tint = this.preset.flashTint ?? 0xff8426;
     this.flashLight.color.setHex(tint);
     this.flashLight.distance = this.preset.lightDistance;
     this.haloMat.color.setHex(this.preset.flashTint ?? 0xffa642);
     this.tracerMat.color.setHex(this.preset.tracerColor);
+    this.gunsmoke.setFlashColor(tint);
+  }
+
+  public setChargeGlow(_level: number): void {
+    // Kept as a no-op compatibility hook; physical APFSDS railguns use thermal rail heat on fire instead of sci-fi charge glow.
   }
 
   public triggerShot(params: GunShotParams): void {
@@ -270,8 +276,8 @@ export class GunshotVfxSystem {
     this._tmpRight.crossVectors(this._lastMuzzleDir, upRef).normalize();
     this._tmpUp.crossVectors(this._tmpRight, this._lastMuzzleDir).normalize();
 
-    // Per-shot explosive gunsmoke burst (skipped for pure electromagnetic weapons)
-    if (!p.electromagnetic && (p.blastSmokeCount > 0 || p.baffleSmokeCount > 0)) {
+    // Per-shot explosive/ablation smoke burst + baseplate ground-shock dust ring for mortars
+    if (p.blastSmokeCount > 0 || p.baffleSmokeCount > 0) {
       this.gunsmoke.spawnShotBurst({
         muzzlePos: this._lastMuzzlePos,
         muzzleDir: this._lastMuzzleDir,
@@ -279,11 +285,18 @@ export class GunshotVfxSystem {
         up: this._tmpUp,
         preset: p,
         scaleMul: s,
-        ejectPos: params.ejectPos,
+        ejectPos: p.casingScale > 0 && !params.deferCasingEject ? params.ejectPos : undefined,
         ejectRight: params.ejectRight,
         ejectUp: params.ejectUp,
-        flashGlow: 0.92,
+        flashGlow: p.electromagnetic ? 0.85 : 0.92,
       });
+    }
+    if (p.ballistic) {
+      const baseCenter = this._tmpVec
+        .copy(this._lastMuzzlePos)
+        .addScaledVector(this._lastMuzzleDir, -1.1);
+      baseCenter.y = this._lastMuzzlePos.y < 2.2 ? 0.06 : Math.max(0.04, this._lastMuzzlePos.y - 1.15);
+      this.gunsmoke.spawnGroundShockRing(baseCenter, s * (p.id === 'mortar_heavy' || p.id === 'artillery_heavy' ? 1.35 : 1.0));
     }
 
     // 1. Dynamic muzzle PointLight + soft atmospheric optical bloom halo
@@ -303,8 +316,8 @@ export class GunshotVfxSystem {
     this.haloMat.opacity = 0.85;
     this.haloMesh.visible = true;
 
-    // 2. Barrel-mouth ignition jet + twin lateral baffle exhaust plumes (combustion weapons only)
-    if (!p.electromagnetic && p.jetLength > 0.01) {
+    // 2. Barrel-mouth exhaust/armature jet + optional lateral baffle exhaust plumes
+    if (p.jetLength > 0.01) {
       this.spawnJet(
         new THREE.Vector3(0, 0, -0.02 * s),
         new THREE.Vector3(0, 0, 1),
@@ -386,87 +399,148 @@ export class GunshotVfxSystem {
       );
     }
 
-    // 5. Elongated tracer bolt toward target (+ pure electromagnetic blue-neon pulse beam & shock rings)
-    const shotDir = params.targetPos
-      ? new THREE.Vector3().subVectors(params.targetPos, params.muzzlePos).normalize()
-      : this._lastMuzzleDir.clone();
+    // 5. Elongated physical tracer / Mach-7 APFSDS tungsten dart / high-angle ballistic mortar shell
+    const isBallistic = Boolean(p.ballistic);
+    const shotDir =
+      isBallistic
+        ? this._lastMuzzleDir.clone()
+        : params.targetPos
+          ? new THREE.Vector3().subVectors(params.targetPos, params.muzzlePos).normalize()
+          : this._lastMuzzleDir.clone();
 
-    if (p.electromagnetic) {
-      const beamLen = params.targetPos ? params.muzzlePos.distanceTo(params.targetPos) : 22 * s;
-      this.spawnRailBeam(params.muzzlePos, shotDir, 0.032 * s, beamLen, 0xd8f8ff, -0.45, 0.16, 0.98);
-      this.spawnRailBeam(params.muzzlePos, shotDir, 0.115 * s, beamLen, 0x0088ff, 0.75, 0.30, 0.72);
+    const maxSpd = p.electromagnetic ? 200 : 75;
+    const piercing = Boolean(p.piercing || (params.pierceCount !== undefined && params.pierceCount > 1));
+    const targetDist = params.targetPos ? params.muzzlePos.distanceTo(params.targetPos) : 0;
+    let launchVel = shotDir.clone().multiplyScalar(Math.min(Math.max(12, params.projectileSpeed), maxSpd));
+    const gravity = isBallistic ? 24.0 : 0;
 
-      this.spawnRailRing(
-        params.muzzlePos.clone().addScaledVector(shotDir, 0.10 * s),
-        shotDir,
-        0.12 * s,
-        0.78 * s,
-        0x7dd3fc,
-        0.20,
-        0.92,
-      );
-      this.spawnRailRing(
-        params.muzzlePos.clone().addScaledVector(shotDir, 0.55 * s),
-        shotDir,
-        0.15 * s,
-        0.95 * s,
-        0x00b4ff,
-        0.24,
-        0.80,
-      );
-      this.spawnRailRing(
-        params.muzzlePos.clone().addScaledVector(shotDir, 1.25 * s),
-        shotDir,
-        0.18 * s,
-        1.10 * s,
-        0x0077ff,
-        0.28,
-        0.65,
-      );
-      if (params.targetPos) {
-        this.spawnRailRing(params.targetPos, shotDir, 0.16 * s, 1.15 * s, 0x38d9ff, 0.24, 0.88);
+    if (isBallistic && params.targetPos) {
+      const dx = params.targetPos.x - params.muzzlePos.x;
+      const dz = params.targetPos.z - params.muzzlePos.z;
+      const dy = params.targetPos.y - params.muzzlePos.y;
+      const horiz = Math.hypot(dx, dz);
+      const horizDirLen = Math.max(0.05, Math.hypot(shotDir.x, shotDir.z));
+      const sinTheta = shotDir.y;
+      const cosTheta = horizDirLen;
+      const denom = 2 * cosTheta * (horiz * sinTheta - dy * cosTheta);
+      if (horiz > 0.5 && denom > 0.1) {
+        const solvedSpeed = THREE.MathUtils.clamp(Math.sqrt((gravity * horiz * horiz) / denom), 13, 34);
+        launchVel
+          .set((dx / horiz) * cosTheta, sinTheta, (dz / horiz) * cosTheta)
+          .normalize()
+          .multiplyScalar(solvedSpeed);
       }
     }
 
-    const maxSpd = p.electromagnetic ? 160 : 75;
-    const tracer = new THREE.Mesh(this.tracerGeo, this.tracerMat);
+    const ballisticGeo = p.shellStyle === 'artillery' ? this.artilleryShellGeo : this.mortarShellGeo;
+    const tracer = new THREE.Mesh(
+      isBallistic ? ballisticGeo : this.tracerGeo,
+      isBallistic ? this.mortarShellMat : this.tracerMat,
+    );
     tracer.position.copy(params.muzzlePos);
-    tracer.quaternion.setFromUnitVectors(Z_AXIS, shotDir);
-    tracer.scale.set(p.tracerWidth * s, p.tracerWidth * s, p.tracerLength * s);
+    tracer.quaternion.setFromUnitVectors(Z_AXIS, launchVel.clone().normalize());
+    if (isBallistic) {
+      const shellRadius = p.id === 'mortar_heavy' || p.id === 'artillery_heavy' ? 0.125 : 0.082;
+      tracer.scale.setScalar(shellRadius);
+    } else {
+      tracer.scale.set(p.tracerWidth * s, p.tracerWidth * s, p.tracerLength * s);
+    }
     this.scene.add(tracer);
     this.tracers.push({
       mesh: tracer,
-      vel: shotDir.multiplyScalar(Math.min(Math.max(12, params.projectileSpeed), maxSpd)),
-      life: 0.65,
+      dir: launchVel.clone().normalize(),
+      vel: launchVel,
+      life: isBallistic ? 2.4 : 0.65,
+      targetDist,
+      traveled: 0,
+      impactPos: params.targetPos ? params.targetPos.clone() : null,
+      piercing,
+      piercedTarget: false,
+      gravity,
     });
 
-    // 6. Brass shell casing ejection
-    if (p.casingScale > 0 && params.ejectPos && params.ejectRight && params.ejectUp && params.ejectBack) {
-      const cMat = new THREE.MeshStandardMaterial({
-        color: 0xf4c44e,
-        roughness: 0.26,
-        metalness: 0.88,
-        transparent: true,
-        opacity: 1,
-      });
-      const shell = new THREE.Mesh(this.casingGeo, cMat);
-      shell.position.copy(params.ejectPos);
-      shell.scale.setScalar(p.casingScale);
-      shell.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
-      this.scene.add(shell);
-
-      const vel = new THREE.Vector3()
-        .addScaledVector(params.ejectRight, 2.2 + Math.random() * 0.9)
-        .addScaledVector(params.ejectUp, 1.5 + Math.random() * 0.7)
-        .addScaledVector(params.ejectBack, 0.4 + Math.random() * 0.5);
-      this.casings.push({
-        mesh: shell,
-        vel,
-        angVel: new THREE.Vector3(14 + Math.random() * 10, 9 + Math.random() * 10, 18 + Math.random() * 12),
-        life: 1.25,
-        mat: cMat,
+    // 6. Shell casing ejection (mortars are caseless self-contained shells -> no brass casing)
+    if (
+      p.casingScale > 0 &&
+      !params.deferCasingEject &&
+      params.ejectPos &&
+      params.ejectRight &&
+      params.ejectUp &&
+      params.ejectBack
+    ) {
+      this.spawnEjectedCasing({
+        ejectPos: params.ejectPos,
+        ejectRight: params.ejectRight,
+        ejectUp: params.ejectUp,
+        ejectBack: params.ejectBack,
+        casingStyle: 'bullet',
+        scaleMul: s,
       });
     }
+  }
+
+  /** Spawns a dusty ground shockwave puff at planted artillery spades on firing. */
+  public spawnSpadeDustPuff(worldPos: THREE.Vector3, scale = 1.65): void {
+    const up = new THREE.Vector3(0, 1, 0);
+    const out1 = new THREE.Vector3(0.55, 0.75, -0.35).normalize();
+    const out2 = new THREE.Vector3(-0.55, 0.75, -0.35).normalize();
+    this.gunsmoke.spawnBreechWisp(worldPos, out1, up, scale, 0.36);
+    this.gunsmoke.spawnBreechWisp(worldPos, out2, up, scale * 0.85, 0.32);
+  }
+
+  /**
+   * Vents residual propellant smoke & embers on caseless breech-loading mortars (`breech_vent`),
+   * or ejects spent brass casings on autocannon/rifle turrets.
+   */
+  public spawnEjectedCasing(params: EjectCasingParams): void {
+    const p = this.preset;
+    const s = params.scaleMul ?? 1.25;
+    if (params.casingStyle === 'breech_vent') {
+      this.gunsmoke.spawnBreechWisp(params.ejectPos, params.ejectRight, params.ejectUp, s, 0.28);
+      for (let i = 0; i < 4; i++) {
+        const sparkVel = new THREE.Vector3()
+          .addScaledVector(params.ejectRight, 3.2 + Math.random() * 2.2)
+          .addScaledVector(params.ejectUp, (Math.random() - 0.35) * 1.4)
+          .addScaledVector(params.ejectBack, (Math.random() - 0.5) * 1.2);
+        this.spawnSparkStreak(
+          params.ejectPos.clone(),
+          sparkVel,
+          0.018 * s,
+          0.18 * s,
+          0.14 + Math.random() * 0.12,
+          5.8,
+          6.0,
+          0.85,
+        );
+      }
+      return;
+    }
+
+    const cMat = new THREE.MeshStandardMaterial({
+      color: 0xf4c44e,
+      roughness: 0.26,
+      metalness: 0.88,
+      transparent: true,
+      opacity: 1,
+    });
+    const shell = new THREE.Mesh(this.casingGeo, cMat);
+    shell.position.copy(params.ejectPos);
+    shell.scale.setScalar(p.casingScale);
+    shell.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+    const vel = new THREE.Vector3()
+      .addScaledVector(params.ejectRight, 2.2 + Math.random() * 0.9)
+      .addScaledVector(params.ejectUp, 1.5 + Math.random() * 0.7)
+      .addScaledVector(params.ejectBack, 0.4 + Math.random() * 0.5);
+    this.casings.push({
+      mesh: shell,
+      vel,
+      angVel: new THREE.Vector3(14 + Math.random() * 10, 9 + Math.random() * 10, 18 + Math.random() * 12),
+      life: 1.25,
+      bounceY: 0.022,
+      mat: cMat,
+    });
+
+    this.scene.add(shell);
   }
 
   private sampleCoherentSmokeFlow(pos: THREE.Vector3, time: number, out: THREE.Vector3): void {
@@ -624,57 +698,46 @@ export class GunshotVfxSystem {
     }
   }
 
-  private spawnRailBeam(
-    origin: THREE.Vector3,
-    dir: THREE.Vector3,
-    baseRadius: number,
-    length: number,
-    color: number,
-    expandFactor: number,
-    maxLife: number,
-    baseOpacity: number,
-  ): void {
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: baseOpacity,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(this.railBeamGeo, mat);
-    mesh.renderOrder = 13;
-    mesh.position.copy(origin);
-    mesh.quaternion.setFromUnitVectors(Z_AXIS, dir);
-    mesh.scale.set(baseRadius, baseRadius, length);
-    this.scene.add(mesh);
-    this.railBeams.push({ mesh, mat, baseRadius, length, expandFactor, age: 0, maxLife, baseOpacity });
-  }
+  /**
+   * Spawns directional kinetic armor-piercing exit-spall sparks blasting out the back of a pierced
+   * target along `bulletDir`, plus minor entry ricochet sparks (zero neon/sci-fi blast bubbles).
+   */
+  private spawnPierceSpallSparks(hitPos: THREE.Vector3, bulletDir: THREE.Vector3): void {
+    const fwd = this._tmpDir.copy(bulletDir).normalize();
+    const upRef = Math.abs(fwd.y) > 0.92 ? X_AXIS : Y_AXIS;
+    const right = this._tmpRight.crossVectors(fwd, upRef).normalize();
+    const up = this._tmpUp.crossVectors(right, fwd).normalize();
 
-  private spawnRailRing(
-    pos: THREE.Vector3,
-    dir: THREE.Vector3,
-    startScale: number,
-    endScale: number,
-    color: number,
-    maxLife: number,
-    baseOpacity: number,
-  ): void {
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: baseOpacity,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(this.railRingGeo, mat);
-    mesh.renderOrder = 13;
-    mesh.position.copy(pos);
-    mesh.quaternion.setFromUnitVectors(Z_AXIS, dir);
-    mesh.scale.setScalar(startScale);
-    this.scene.add(mesh);
-    this.railRings.push({ mesh, mat, startScale, endScale, age: 0, maxLife, baseOpacity });
+    for (let k = 0; k < 18; k++) {
+      const theta = Math.random() * Math.PI * 2;
+      const spread = Math.pow(Math.random(), 0.72) * 0.38;
+      const sinS = Math.sin(spread);
+      const dir = new THREE.Vector3()
+        .addScaledVector(fwd, Math.cos(spread))
+        .addScaledVector(right, Math.cos(theta) * sinS)
+        .addScaledVector(up, Math.sin(theta) * sinS)
+        .normalize();
+      const spd = 14 + Math.random() * 16;
+      this.spawnSparkStreak(
+        hitPos.clone(),
+        dir.multiplyScalar(spd),
+        0.018 + Math.random() * 0.008,
+        0.42 + Math.random() * 0.24,
+        0.14 + Math.random() * 0.18,
+        4.2,
+        12.0,
+        0.96,
+      );
+    }
+
+    for (let k = 0; k < 6; k++) {
+      const vel = new THREE.Vector3(
+        (Math.random() - 0.5) * 10 - fwd.x * (3 + Math.random() * 4),
+        1.5 + Math.random() * 4.5,
+        (Math.random() - 0.5) * 10 - fwd.z * (3 + Math.random() * 4),
+      );
+      this.spawnSparkStreak(hitPos.clone(), vel, 0.015, 0.28, 0.10 + Math.random() * 0.12, 4.8, 12.0, 0.9);
+    }
   }
 
   public update(
@@ -717,9 +780,11 @@ export class GunshotVfxSystem {
       this.haloMesh.scale.setScalar(THREE.MathUtils.lerp(this.haloStartScale, this.haloEndScale, grow));
       this.haloMat.opacity = 0.85 * Math.pow(1 - this.haloAge, 1.8);
       if (this.haloAge >= 1) this.haloMesh.visible = false;
+    } else {
+      this.haloMesh.visible = false;
     }
 
-    // Advance PointLight
+    // Advance muzzle PointLight
     let activeLightNorm = 0;
     if (this.lightTimer > 0) {
       this.lightTimer = Math.max(0, this.lightTimer - dt);
@@ -793,49 +858,46 @@ export class GunshotVfxSystem {
       this.orientSparkToCamera(sp, camera);
     }
 
-    // Advance tracers
+    // Advance tracers: APFSDS penetrators pierce through targets, ballistic mortar rounds arc under gravity
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const tr = this.tracers[i]!;
+      if (tr.gravity && tr.gravity > 0) {
+        tr.vel.y -= tr.gravity * dt;
+        const spdSq = tr.vel.lengthSq();
+        if (spdSq > 1e-4) {
+          tr.dir.copy(tr.vel).normalize();
+          tr.mesh.quaternion.setFromUnitVectors(Z_AXIS, tr.dir);
+        }
+      }
+      const stepLen = tr.vel.length() * dt;
       tr.mesh.position.addScaledVector(tr.vel, dt);
+      tr.traveled += stepLen;
       tr.life -= dt;
-      const hitTarget = targetWorldPos && tr.mesh.position.distanceToSquared(targetWorldPos) < 0.85 * 0.85;
-      if (hitTarget || tr.life <= 0) {
-        if (hitTarget && targetWorldPos && !this.preset.electromagnetic) this.spawnImpactSparks(tr.mesh.position);
+      const reachedGround = Boolean(tr.gravity && tr.vel.y < 0 && tr.mesh.position.y <= 0.15);
+      const reachedDist = !tr.gravity && tr.targetDist > 0 && tr.traveled >= tr.targetDist;
+      const nearTarget =
+        (!tr.gravity || tr.vel.y < 0) &&
+        targetWorldPos !== null &&
+        tr.mesh.position.distanceToSquared(targetWorldPos) < 0.95 * 0.95;
+      const hitTarget = reachedDist || nearTarget || reachedGround;
+
+      if (tr.piercing) {
+        if (!tr.piercedTarget && hitTarget) {
+          tr.piercedTarget = true;
+          const hitPoint = targetWorldPos ?? tr.impactPos ?? tr.mesh.position;
+          this.spawnPierceSpallSparks(hitPoint, tr.dir);
+        }
+        if (tr.life <= 0) {
+          this.scene.remove(tr.mesh);
+          this.tracers.splice(i, 1);
+        }
+      } else if (hitTarget || tr.life <= 0) {
+        if (hitTarget) {
+          this.spawnImpactSparks(targetWorldPos ?? tr.mesh.position);
+        }
         this.scene.remove(tr.mesh);
         this.tracers.splice(i, 1);
       }
-    }
-
-    // Advance electromagnetic blue-neon beams
-    for (let i = this.railBeams.length - 1; i >= 0; i--) {
-      const rb = this.railBeams[i]!;
-      rb.age += dt;
-      const u = rb.age / rb.maxLife;
-      if (u >= 1) {
-        this.scene.remove(rb.mesh);
-        rb.mat.dispose();
-        this.railBeams.splice(i, 1);
-        continue;
-      }
-      const r = rb.baseRadius * Math.max(0.15, 1 + rb.expandFactor * u);
-      rb.mesh.scale.set(r, r, rb.length);
-      rb.mat.opacity = rb.baseOpacity * Math.pow(1 - u, 1.6);
-    }
-
-    // Advance electromagnetic blue-neon shockwave rings
-    for (let i = this.railRings.length - 1; i >= 0; i--) {
-      const rr = this.railRings[i]!;
-      rr.age += dt;
-      const u = rr.age / rr.maxLife;
-      if (u >= 1) {
-        this.scene.remove(rr.mesh);
-        rr.mat.dispose();
-        this.railRings.splice(i, 1);
-        continue;
-      }
-      const ease = 1 - Math.pow(1 - u, 2.6);
-      rr.mesh.scale.setScalar(THREE.MathUtils.lerp(rr.startScale, rr.endScale, ease));
-      rr.mat.opacity = rr.baseOpacity * Math.pow(1 - u, 1.8);
     }
 
     // Advance spinning shell casings
@@ -843,8 +905,8 @@ export class GunshotVfxSystem {
       const c = this.casings[i]!;
       c.vel.y -= 14 * dt;
       c.mesh.position.addScaledVector(c.vel, dt);
-      if (c.mesh.position.y < 0.022) {
-        c.mesh.position.y = 0.022;
+      if (c.mesh.position.y < c.bounceY) {
+        c.mesh.position.y = c.bounceY;
         c.vel.y = -c.vel.y * 0.36;
         c.vel.x *= 0.68;
         c.vel.z *= 0.68;
@@ -917,25 +979,153 @@ export class GunshotVfxSystem {
     }
     this.casings.length = 0;
 
-    for (const rb of this.railBeams) {
-      this.scene.remove(rb.mesh);
-      rb.mat.dispose();
-    }
-    this.railBeams.length = 0;
-
-    for (const rr of this.railRings) {
-      this.scene.remove(rr.mesh);
-      rr.mat.dispose();
-    }
-    this.railRings.length = 0;
-
     this.billboardGeo.dispose();
     this.jetPlaneGeo.dispose();
     this.tracerGeo.dispose();
     this.casingGeo.dispose();
-    this.railBeamGeo.dispose();
-    this.railRingGeo.dispose();
+    this.mortarShellGeo.dispose();
+    this.artilleryShellGeo.dispose();
     this.haloMat.dispose();
     this.tracerMat.dispose();
+    this.mortarShellMat.dispose();
   }
+}
+
+function mergeColoredParts(parts: Array<{ geo: THREE.BufferGeometry; rgb: [number, number, number] }>): THREE.BufferGeometry {
+  let totalVerts = 0;
+  for (const p of parts) totalVerts += p.geo.getAttribute('position').count;
+  const posOut = new Float32Array(totalVerts * 3);
+  const normOut = new Float32Array(totalVerts * 3);
+  const colOut = new Float32Array(totalVerts * 3);
+  let cursor = 0;
+  for (const { geo, rgb } of parts) {
+    if (!geo.getAttribute('normal')) geo.computeVertexNormals();
+    const pos = geo.getAttribute('position');
+    const norm = geo.getAttribute('normal');
+    for (let i = 0; i < pos.count; i++) {
+      const o = (cursor + i) * 3;
+      posOut[o] = pos.getX(i);
+      posOut[o + 1] = pos.getY(i);
+      posOut[o + 2] = pos.getZ(i);
+      normOut[o] = norm.getX(i);
+      normOut[o + 1] = norm.getY(i);
+      normOut[o + 2] = norm.getZ(i);
+      colOut[o] = rgb[0];
+      colOut[o + 1] = rgb[1];
+      colOut[o + 2] = rgb[2];
+    }
+    cursor += pos.count;
+    geo.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(posOut, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normOut, 3));
+  merged.setAttribute('color', new THREE.BufferAttribute(colOut, 3));
+  return merged;
+}
+
+/** Builds a merged vertex-colored 3D self-contained mortar shell (`radius = 1.0`, nose along `+Z`). */
+function buildMortarShellProjectileGeo(): THREE.BufferGeometry {
+  const L = 5.8;
+  const parts: Array<{ geo: THREE.BufferGeometry; rgb: [number, number, number] }> = [];
+  const addPart = (geo: THREE.BufferGeometry, rgb: [number, number, number], orientZ = true) => {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    if (orientZ) g.rotateX(Math.PI / 2);
+    parts.push({ geo: g, rgb });
+  };
+
+  // Olive teardrop warhead + slender tail boom
+  const bodyPts = [
+    new THREE.Vector2(0.001, -L * 0.48),
+    new THREE.Vector2(0.28, -L * 0.48),
+    new THREE.Vector2(0.25, -L * 0.16),
+    new THREE.Vector2(0.62, -L * 0.09),
+    new THREE.Vector2(0.98, 0.0),
+    new THREE.Vector2(0.94, L * 0.16),
+    new THREE.Vector2(0.78, L * 0.28),
+    new THREE.Vector2(0.32, L * 0.43),
+    new THREE.Vector2(0.001, L * 0.43),
+  ];
+  addPart(new THREE.LatheGeometry(bodyPts, 14), [0.30, 0.36, 0.22]);
+
+  // Stepped silver nose fuze
+  const fuzePts = [
+    new THREE.Vector2(0.32, L * 0.425),
+    new THREE.Vector2(0.26, L * 0.475),
+    new THREE.Vector2(0.14, L * 0.56),
+    new THREE.Vector2(0.001, L * 0.585),
+  ];
+  addPart(new THREE.LatheGeometry(fuzePts, 12), [0.70, 0.74, 0.78]);
+
+  // NATO yellow HE band
+  const bandGeo = new THREE.CylinderGeometry(0.86, 0.90, L * 0.04, 14);
+  bandGeo.translate(0, L * 0.24, 0);
+  addPart(bandGeo, [0.84, 0.62, 0.06]);
+
+  // Propellant increment rings on tail boom
+  for (const frac of [-0.285, -0.245, -0.205, -0.165]) {
+    const incGeo = new THREE.CylinderGeometry(0.56, 0.56, L * 0.024, 12);
+    incGeo.translate(0, L * frac, 0);
+    addPart(incGeo, [0.76, 0.70, 0.52]);
+  }
+
+  // 6 silver tail fins
+  for (let i = 0; i < 6; i++) {
+    const finGeo = new THREE.BoxGeometry(1.84, 0.08, L * 0.16);
+    finGeo.rotateZ((i / 6) * Math.PI);
+    finGeo.translate(0, 0, -L * 0.40);
+    addPart(finGeo, [0.68, 0.72, 0.76], false);
+  }
+
+  return mergeColoredParts(parts);
+}
+
+/** Builds a merged vertex-colored 155mm spin-stabilized ogive artillery projectile (`radius = 1.0`, nose along `+Z`, no tail fins). */
+function buildArtilleryShellProjectileGeo(): THREE.BufferGeometry {
+  const L = 5.6;
+  const parts: Array<{ geo: THREE.BufferGeometry; rgb: [number, number, number] }> = [];
+  const addPart = (geo: THREE.BufferGeometry, rgb: [number, number, number]) => {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    g.rotateX(Math.PI / 2);
+    parts.push({ geo: g, rgb });
+  };
+
+  // Boat-tail base + cylindrical bourrelet + long secant ogive nose
+  const bodyPts = [
+    new THREE.Vector2(0.001, -L * 0.48),
+    new THREE.Vector2(0.84, -L * 0.48),
+    new THREE.Vector2(0.95, -L * 0.41),
+    new THREE.Vector2(0.98, -L * 0.35),
+    new THREE.Vector2(0.98, L * 0.08),
+    new THREE.Vector2(0.84, L * 0.22),
+    new THREE.Vector2(0.60, L * 0.34),
+    new THREE.Vector2(0.32, L * 0.44),
+    new THREE.Vector2(0.001, L * 0.44),
+  ];
+  addPart(new THREE.LatheGeometry(bodyPts, 16), [0.22, 0.30, 0.12]);
+
+  // Bright copper-orange rotating driving band + dark steel obturator collar near base (Image 1 M795 style)
+  const drivingBand = new THREE.CylinderGeometry(1.02, 1.02, L * 0.048, 16);
+  drivingBand.translate(0, -L * 0.37, 0);
+  addPart(drivingBand, [0.68, 0.22, 0.04]);
+
+  const obturatorRing = new THREE.CylinderGeometry(0.94, 0.90, L * 0.022, 14);
+  obturatorRing.translate(0, -L * 0.43, 0);
+  addPart(obturatorRing, [0.28, 0.30, 0.32]);
+
+  // Subtle dark ogive machining seam
+  const seamBand = new THREE.CylinderGeometry(0.988, 0.988, L * 0.012, 16);
+  seamBand.translate(0, L * 0.08, 0);
+  addPart(seamBand, [0.09, 0.10, 0.11]);
+
+  // Metallic titanium/gunmetal-grey stepped nose fuze cone (Image 1)
+  const fuzePts = [
+    new THREE.Vector2(0.32, L * 0.44),
+    new THREE.Vector2(0.30, L * 0.49),
+    new THREE.Vector2(0.18, L * 0.55),
+    new THREE.Vector2(0.001, L * 0.57),
+  ];
+  addPart(new THREE.LatheGeometry(fuzePts, 14), [0.24, 0.26, 0.28]);
+
+  return mergeColoredParts(parts);
 }

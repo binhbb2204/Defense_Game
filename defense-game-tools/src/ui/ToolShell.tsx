@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { ShellHeaderContext } from './ShellHeaderContext';
 
-export type ToolTabId = 'map-editor' | 'wave-designer' | 'tower-lab' | 'balance-sim';
+export type ToolTabId = 'map-editor' | 'wave-designer' | 'tower-lab' | 'balance-sim' | 'rig-studio';
 
 export interface ToolTabInfo {
   id: ToolTabId;
@@ -34,6 +34,12 @@ export const TOOL_TABS: ToolTabInfo[] = [
     label: 'Balance Sim',
     targetFile: 'Headless 60Hz DPS vs Wave Sim',
     hint: 'Simulate your defense squad against every wave at 60Hz.',
+  },
+  {
+    id: 'rig-studio',
+    label: 'Rig & Anim',
+    targetFile: 'packages/shared/studio/*.rig.json',
+    hint: 'Edit 3D hierarchy, pivots, hinge axes, dopesheet keyframes, and linear/cubic curves.',
   },
 ];
 

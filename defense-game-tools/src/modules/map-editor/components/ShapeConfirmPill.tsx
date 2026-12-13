@@ -75,7 +75,11 @@ export function ShapeConfirmPill({
           }}
         >
           <span className="mono-num text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-            {lenReadout.toFixed(1)}m | R {radiusStr}
+            {mode === 'slope' && preview?.maxSlopePct !== undefined
+              ? `${lenReadout.toFixed(1)}m | Grade ${
+                  preview.beforeMaxSlopePct !== undefined ? `${preview.beforeMaxSlopePct.toFixed(0)}% → ` : ''
+                }${preview.maxSlopePct.toFixed(1)}%`
+              : `${lenReadout.toFixed(1)}m | R ${radiusStr}`}
           </span>
           {alts > 1 && (
             <button

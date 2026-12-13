@@ -10,6 +10,7 @@ const CORE_MODES: Array<{ id: ShapeMode; label: string; icon: string }> = [
 ];
 
 const TIER2_MODES: Array<{ id: ShapeMode; label: string; icon: string }> = [
+  { id: 'slope', label: 'Slope', icon: 'fa-chart-line' },
   { id: 'round_corner', label: 'Round', icon: 'fa-draw-polygon' },
   { id: 'connect', label: 'Connect', icon: 'fa-link' },
   { id: 'parallel', label: 'Parallel', icon: 'fa-road' },
@@ -20,6 +21,7 @@ const MODE_DESCRIPTIONS: Record<ShapeMode, string> = {
   curve: 'Replaces intermediate nodes along a continuous Bezier arc between start and end nodes.',
   straighten: 'Aligns every interior node onto a clean straight line between both endpoints.',
   reverse: 'Reverses enemy flow direction and lane arrows across the chosen road section.',
+  slope: 'Distributes elevation smoothly between Start and End nodes for the gentlest possible uniform grade (fixes steep red slopes).',
   round_corner: 'Replaces a single corner node with a smooth rounded circular fillet arc.',
   connect: 'Bridges two separate road segments with a smooth tangent curve.',
   parallel: 'Clones a parallel lane beside an existing road section at a fixed lateral offset.',
@@ -79,8 +81,8 @@ export function MultitoolDrawerPanel({
       </section>
 
       <section className="space-y-1.5">
-        <div className="dcc-section-title">Corners &amp; Branches</div>
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="dcc-section-title">Grade, Corners &amp; Branches</div>
+        <div className="grid grid-cols-2 gap-1.5">
           {TIER2_MODES.map((m) => (
             <button
               key={m.id}
@@ -177,7 +179,19 @@ export function MultitoolDrawerPanel({
           <div className="grid grid-cols-3 gap-1 text-center">
             <StatCell label="Nodes" value={`${nodeReadout}`} />
             <StatCell label="Length" value={`${lenReadout.toFixed(1)}m`} />
-            <StatCell label="Min R" value={radiusStr} warn={hasViolations && !anarchyEnabled} />
+            {mode === 'slope' && preview?.maxSlopePct !== undefined ? (
+              <StatCell
+                label="Max Grade"
+                value={
+                  preview.beforeMaxSlopePct !== undefined
+                    ? `${preview.beforeMaxSlopePct.toFixed(0)}%→${preview.maxSlopePct.toFixed(1)}%`
+                    : `${preview.maxSlopePct.toFixed(1)}%`
+                }
+                warn={preview.maxSlopePct > 22 && !anarchyEnabled}
+              />
+            ) : (
+              <StatCell label="Min R" value={radiusStr} warn={hasViolations && !anarchyEnabled} />
+            )}
           </div>
 
           {alts > 1 && (

@@ -14,6 +14,8 @@
     "rig:armored": "node packages/shared/enemies/Armored/rig-armored.mjs",
     "rig:turret": "node packages/shared/towers/Turret/rig-turret.mjs",
     "build:turret-upgrades": "node packages/shared/towers/Turret/build-turret-upgrades.mjs",
+    "rig:artillery-soldier": "node packages/shared/towers/Artillery/rig-soldier.mjs",
+    "build:artillery-upgrades": "node packages/shared/towers/Artillery/build-artillery-upgrades.mjs",
     "generate:speedy": "node packages/shared/enemies/Speedy/generate.mjs",
     "tauri:dev": "pnpm --filter @tactical-td/client tauri:dev",
     "tauri:build": "pnpm --filter @tactical-td/client tauri:build"

@@ -12,3 +12,6 @@ apps/client/src-tauri/target/
 .env.local
 .DS_Store
 *.log
+*.mp4
+*.mp3
+*.png

@@ -2,12 +2,146 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, type Plugin, type ViteDevServer } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SHARED_ROOT = path.resolve(__dirname, '../packages/shared');
+const STUDIO_ROOT = path.resolve(SHARED_ROOT, 'studio');
+const STUDIO_EXPORTS_ROOT = path.resolve(STUDIO_ROOT, 'exports');
+
+function toFsUrl(absPath: string): string {
+  const norm = absPath.replace(/\\/g, '/');
+  return `/@fs/${norm.startsWith('/') ? norm.slice(1) : norm}`;
+}
+
+function scanGlbModels(): Array<{ name: string; category: string; relPath: string; url: string }> {
+  const results: Array<{ name: string; category: string; relPath: string; url: string }> = [];
+  const roots = [
+    { dir: path.resolve(SHARED_ROOT, 'towers'), category: 'towers' },
+    { dir: path.resolve(SHARED_ROOT, 'enemies'), category: 'enemies' },
+  ];
+  const walk = (dir: string, category: string) => {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full, category);
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.glb')) {
+        if (entry.name.toLowerCase().includes('.bak') || entry.name === 'M777_1.glb') continue;
+        const relPath = path.relative(SHARED_ROOT, full).replace(/\\/g, '/');
+        results.push({ name: entry.name, category, relPath, url: toFsUrl(full) });
+      }
+    }
+  };
+  for (const r of roots) walk(r.dir, r.category);
+  results.sort((a, b) => {
+    if (a.name === 'Artillery_level_1.glb') return -1;
+    if (b.name === 'Artillery_level_1.glb') return 1;
+    return a.relPath.localeCompare(b.relPath);
+  });
+  return results;
+}
+
+function attachStudioMiddleware(server: ViteDevServer): void {
+  server.middlewares.use('/api/studio', (req, res, next) => {
+    const rawUrl = req.url || '/';
+    const [pathname, queryStr = ''] = rawUrl.split('?');
+
+    if (req.method === 'GET' && pathname === '/models') {
+      sendJson(res, 200, { models: scanGlbModels() });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/saved') {
+      if (!fs.existsSync(STUDIO_ROOT)) {
+        sendJson(res, 200, { files: [] });
+        return;
+      }
+      const files = fs
+        .readdirSync(STUDIO_ROOT)
+        .filter((f) => f.toLowerCase().endsWith('.json'))
+        .sort();
+      sendJson(res, 200, { files });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/load-json') {
+      const params = new URLSearchParams(queryStr);
+      const file = params.get('file') || '';
+      if (!/^[a-zA-Z0-9._-]+\.json$/.test(file)) {
+        sendJson(res, 400, { error: 'Invalid filename' });
+        return;
+      }
+      const target = path.resolve(STUDIO_ROOT, file);
+      if (!target.startsWith(STUDIO_ROOT) || !fs.existsSync(target)) {
+        sendJson(res, 404, { error: 'Not found' });
+        return;
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(fs.readFileSync(target, 'utf8'));
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/save-json') {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        try {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { file?: string; data?: unknown };
+          const file = String(parsed.file || '');
+          if (!/^[a-zA-Z0-9._-]+\.json$/.test(file)) {
+            sendJson(res, 400, { error: 'Filename must match ^[a-zA-Z0-9._-]+\\.json$' });
+            return;
+          }
+          fs.mkdirSync(STUDIO_ROOT, { recursive: true });
+          const target = path.resolve(STUDIO_ROOT, file);
+          if (!target.startsWith(STUDIO_ROOT)) {
+            sendJson(res, 403, { error: 'Forbidden path' });
+            return;
+          }
+          fs.writeFileSync(target, JSON.stringify(parsed.data, null, 2), 'utf8');
+          sendJson(res, 200, { ok: true, file, relPath: `packages/shared/studio/${file}` });
+        } catch (err) {
+          sendJson(res, 400, { error: String(err) });
+        }
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/save-glb') {
+      const fileHeader = req.headers['x-studio-filename'];
+      const file = Array.isArray(fileHeader) ? fileHeader[0] : String(fileHeader || '');
+      if (!/^[a-zA-Z0-9._-]+\.glb$/.test(file)) {
+        sendJson(res, 400, { error: 'Header x-studio-filename must match ^[a-zA-Z0-9._-]+\\.glb$' });
+        return;
+      }
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        fs.mkdirSync(STUDIO_EXPORTS_ROOT, { recursive: true });
+        const target = path.resolve(STUDIO_EXPORTS_ROOT, file);
+        if (!target.startsWith(STUDIO_EXPORTS_ROOT)) {
+          sendJson(res, 403, { error: 'Forbidden path' });
+          return;
+        }
+        const buf = Buffer.concat(chunks);
+        fs.writeFileSync(target, buf);
+        sendJson(res, 200, {
+          ok: true,
+          file,
+          bytes: buf.length,
+          relPath: `packages/shared/studio/exports/${file}`,
+        });
+      });
+      return;
+    }
+
+    next();
+  });
+}
 
 function readJsonBody(req: IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -129,6 +263,7 @@ function sharedJsonWriterPlugin(): Plugin {
   return {
     name: 'defense-game-shared-writer',
     configureServer(server) {
+      attachStudioMiddleware(server);
       server.middlewares.use('/api/shared', async (req, res, next) => {
         const route = (req.url || '').split('?')[0];
 
@@ -361,8 +496,11 @@ export default defineConfig({
       'react/jsx-runtime',
       'react/jsx-dev-runtime',
       'three',
+      'three/examples/jsm/controls/OrbitControls.js',
       'three/examples/jsm/controls/TransformControls.js',
+      'three/examples/jsm/environments/RoomEnvironment.js',
       'three/examples/jsm/exporters/GLTFExporter.js',
+      'three/examples/jsm/loaders/DRACOLoader.js',
       'three/examples/jsm/loaders/FBXLoader.js',
       'three/examples/jsm/loaders/GLTFLoader.js',
       'three/examples/jsm/loaders/OBJLoader.js',

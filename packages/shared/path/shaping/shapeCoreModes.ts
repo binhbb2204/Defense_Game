@@ -12,6 +12,7 @@ import type {
 } from './types';
 
 export { resampleCurve, curveBetween } from './curveBetweenMode';
+export { slopeSection, MAX_RECOMMENDED_SLOPE_PCT } from './slopeMode';
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 

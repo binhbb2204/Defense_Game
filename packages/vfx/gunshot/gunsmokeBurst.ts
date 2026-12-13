@@ -220,6 +220,7 @@ uniform sampler2D uFlowTex;
 uniform float uTime;
 uniform vec3 uLitColor;
 uniform vec3 uShadowColor;
+uniform vec3 uFlashColor;
 
 varying vec2 vUv;
 varying vec3 vWorldPos;
@@ -270,7 +271,7 @@ void main() {
   vec3 col = mix(uShadowColor, uLitColor, smoothstep(0.12, 0.90, relief));
 
   if (flashGlow > 0.002) {
-    vec3 blastLight = vec3(1.0, 0.52, 0.15) * flashGlow * (0.45 + 0.90 * (1.0 - atlas.r * 0.72));
+    vec3 blastLight = uFlashColor * flashGlow * (0.45 + 0.90 * (1.0 - atlas.r * 0.72));
     col += blastLight;
   }
 
@@ -401,6 +402,7 @@ export class GunsmokeBurstSystem {
         uTime: { value: 0 },
         uLitColor: { value: new THREE.Color(litColor) },
         uShadowColor: { value: new THREE.Color(shadowColor) },
+        uFlashColor: { value: new THREE.Color(0xff8426) },
       },
       transparent: true,
       depthWrite: false,
@@ -412,6 +414,10 @@ export class GunsmokeBurstSystem {
     this.mesh.renderOrder = 10;
     this.mesh.visible = false;
     this.scene.add(this.mesh);
+  }
+
+  public setFlashColor(hex: number): void {
+    (this.material.uniforms.uFlashColor!.value as THREE.Color).setHex(hex);
   }
 
   public spawnShotBurst(params: GunsmokeBurstParams): void {
@@ -498,23 +504,60 @@ export class GunsmokeBurstSystem {
       }
     }
 
-    // 4. Delicate brief breech wisp accompanying shell ejection
-    if (params.ejectPos && params.ejectRight) {
-      this._tmpVel
-        .copy(params.ejectRight)
-        .multiplyScalar(0.95 * s)
-        .addScaledVector(params.ejectUp ?? up, 0.55 * s);
+    // 4. Delicate brief breech wisp accompanying shell ejection (skipped for caseless railguns)
+    if (p.casingScale > 0 && params.ejectPos && params.ejectRight) {
+      this.spawnBreechWisp(params.ejectPos, params.ejectRight, params.ejectUp ?? up, s, flashGlow * 0.22);
+    }
+  }
+
+  /** Spawns a lingering warm propellant smoke puff venting from an open mortar or cannon breech. */
+  public spawnBreechWisp(
+    ejectPos: THREE.Vector3,
+    ejectRight: THREE.Vector3,
+    ejectUp: THREE.Vector3,
+    scaleMul = 1,
+    flashGlow = 0.16,
+  ): void {
+    this._tmpVel
+      .copy(ejectRight)
+      .multiplyScalar(1.05 * scaleMul)
+      .addScaledVector(ejectUp, 0.52 * scaleMul);
+    this.allocPuff(
+      ejectPos,
+      this._tmpVel,
+      0.48,
+      0.16 * scaleMul,
+      0.62 * scaleMul,
+      0.38,
+      4.6,
+      0.56,
+      0.85,
+      flashGlow,
+    );
+  }
+
+  /** Spawns a low radial ground-shock dust ring around a mortar baseplate tamping downward into earth. */
+  public spawnGroundShockRing(centerPos: THREE.Vector3, scaleMul = 1): void {
+    const count = 8;
+    const radius = 0.55 * scaleMul;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.28;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      this._tmpPos.set(centerPos.x + ca * radius, centerPos.y + 0.08, centerPos.z + sa * radius);
+      const spd = (2.6 + Math.random() * 1.6) * scaleMul;
+      this._tmpVel.set(ca * spd, (0.25 + Math.random() * 0.30) * scaleMul, sa * spd);
       this.allocPuff(
-        params.ejectPos,
+        this._tmpPos,
         this._tmpVel,
-        0.34,
-        0.13 * s,
-        0.44 * s,
-        0.28,
-        5.5,
-        0.48,
-        0.8,
-        flashGlow * 0.22,
+        0.42 + Math.random() * 0.26,
+        0.28 * scaleMul,
+        1.15 * scaleMul,
+        0.42,
+        6.2,
+        0.18,
+        0.45,
+        0.08,
       );
     }
   }

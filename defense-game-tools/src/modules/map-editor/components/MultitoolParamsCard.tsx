@@ -99,6 +99,30 @@ export function MultitoolParamsCard({
         </div>
       )}
 
+      {mode === 'slope' && (
+        <div className="space-y-2">
+          <div className="dcc-seg-group">
+            <button
+              type="button"
+              onClick={() => updateParams({ slopeProfile: 'linear' })}
+              className={`dcc-seg-btn ${params.slopeProfile === 'linear' ? 'active' : ''}`}
+            >
+              Linear (Min Grade)
+            </button>
+            <button
+              type="button"
+              onClick={() => updateParams({ slopeProfile: 'smooth' })}
+              className={`dcc-seg-btn ${params.slopeProfile === 'smooth' ? 'active' : ''}`}
+            >
+              Smooth Ease
+            </button>
+          </div>
+          <div className="text-[11px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+            Linear minimizes peak grade across the selected span; extend Start/End further apart if grade stays above 22%.
+          </div>
+        </div>
+      )}
+
       {mode === 'round_corner' && (
         <DrawerSlider
           label="Corner Radius"

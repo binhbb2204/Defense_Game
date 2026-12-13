@@ -31,6 +31,7 @@ const SHAPE_MODES: Array<{ id: ShapeMode; label: string }> = [
   { id: 'curve', label: 'Curve' },
   { id: 'straighten', label: 'Straighten' },
   { id: 'reverse', label: 'Reverse' },
+  { id: 'slope', label: 'Slope' },
   { id: 'round_corner', label: 'Round' },
   { id: 'connect', label: 'Connect' },
   { id: 'parallel', label: 'Parallel' },

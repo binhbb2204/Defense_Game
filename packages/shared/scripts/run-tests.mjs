@@ -29,6 +29,7 @@ const testFiles = [
   path.join(outDir, 'path', '__tests__', 'roadGeometry.test.js'),
   path.join(outDir, 'path', '__tests__', 'roadShaping.test.js'),
   path.join(outDir, 'path', '__tests__', 'roadBuildMath.test.js'),
+  path.join(__dirname, 'mortarLv0Rig.test.mjs'),
 ];
 const run = spawnSync(process.execPath, ['--test', ...testFiles], {
   cwd: pkgRoot,
